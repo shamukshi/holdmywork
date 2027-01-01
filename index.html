@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HoldMyWork - Visual Automation Builder (Web)</title>
+<title>HoldMyWork - Visualll Automation Builder (Web)</title>
 <style>
   :root{
     --navy:#0a2540; --bg:#f7fafd; --line:#dfe6ee; --gray:#6b7785;
@@ -74,9 +74,8 @@
     <hr style="border:none;border-top:1px solid var(--line);margin:12px 0">
     <button class="big gray" style="width:100%" onclick="toggleCoord()" id="coordBtn">COORD: OFF</button>
     <div class="hint" style="margin-top:8px">
-      When ON, share <b>Entire screen</b>. A live X,Y readout follows the cursor across the
-      whole monitor — taskbar, URL bar, other apps, desktop, minimized Chrome. Press <b>Ctrl+C</b>
-      to copy the coordinates, <b>Esc</b> to close.
+      When ON, click anywhere on the page to capture that click's <b>screen X,Y</b>.
+      Press <b>Ctrl+C</b> to copy the coordinates, <b>Esc</b> to close.
     </div>
   </div>
 
@@ -109,20 +108,17 @@
   </div>
 </div>
 
-<!-- ================= SCREEN COORD OVERLAY (full monitor) ================= -->
-<div id="coordOverlay" style="display:none;position:fixed;inset:0;z-index:99999;background:#000;">
-  <video id="coordVideo" autoplay muted playsinline
-         style="position:absolute;inset:0;width:100vw;height:100vh;object-fit:contain;background:#000;"></video>
-
+<!-- ================= COORD PICKER OVERLAY (no screen sharing) ================= -->
+<div id="coordOverlay" style="display:none;position:fixed;inset:0;z-index:99999;background:rgba(10,37,64,.88);cursor:crosshair;">
   <div id="coordBadge"
-       style="position:absolute;left:20px;top:20px;background:rgba(10,37,64,.92);color:#fff;
+       style="position:absolute;left:20px;top:20px;background:rgba(0,0,0,.75);color:#fff;
               font:bold 18px Consolas,monospace;padding:8px 14px;border-radius:6px;pointer-events:none;">
-    0, 0
+    Click anywhere to pick X,Y
   </div>
 
   <div style="position:absolute;right:20px;top:20px;color:#fff;font:13px 'Segoe UI',sans-serif;
               background:rgba(0,0,0,.55);padding:6px 10px;border-radius:6px;pointer-events:none;">
-    Move mouse over the captured screen · <b>Ctrl+C</b> = copy coords · <b>Esc</b> = close
+    Click = capture coords · <b>Ctrl+C</b> = copy last coords · <b>Esc</b> = close
   </div>
 
   <div id="coordCursor"
@@ -132,7 +128,7 @@
 
   <div style="position:absolute;left:20px;bottom:20px;color:#fff;font:12px 'Segoe UI',sans-serif;
               background:rgba(0,0,0,.55);padding:6px 10px;border-radius:6px;pointer-events:none;">
-    Captured monitor: <span id="coordRes">—</span>
+    Screen: <span id="coordRes">—</span>
   </div>
 </div>
 
@@ -235,7 +231,7 @@ function configureAndAdd(type){
     addStep("Browser",{URL:url});
   }
   else if(type==="Mouse"){
-    const coord = prompt("Enter X and Y coordinates separated by a space.\nExample: 720 1333\n\nTip: turn COORD:ON, press Ctrl+C to copy.","720 1333");
+    const coord = prompt("Enter X and Y coordinates separated by a space.\nExample: 720 1333\n\nTip: turn COORD:ON and click anywhere to capture.","720 1333");
     if(!coord) return;
     const parts = coord.trim().split(/\s+/);
     if(parts.length<2 || !/^\d+$/.test(parts[0]) || !/^\d+$/.test(parts[1])){
@@ -430,21 +426,19 @@ function editStep(i){
   }
 }
 
-/* ============================ COORD OVERLAY (TRUE SCREEN COORDS) ============================ */
-let coordStream = null;
-let coordVideoEl = null;
+/* ============================ COORD PICKER (no screen sharing) ============================ */
 let coordOverlayEl = null;
 let coordBadgeEl = null;
 let coordCursorEl = null;
 let coordResEl = null;
 let coordKeyHandler = null;
 let coordMoveHandler = null;
-let coordScreenW = 0;
-let coordScreenH = 0;
+let coordClickHandler = null;
+let lastCoords = null;
 
-async function toggleCoord(){
+function toggleCoord(){
   if(coordOn){ stopCoord(); }
-  else { await startCoord(); }
+  else { startCoord(); }
   toggleCoordButton();
 }
 
@@ -456,96 +450,79 @@ function toggleCoordButton(){
   btn.style.width = "100%";
 }
 
-async function startCoord(){
-  if(!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia){
-    toast("Screen capture is not supported in this browser.");
-    return;
-  }
-  try{
-    // Ask for the ENTIRE monitor so taskbar + all apps are included.
-    coordStream = await navigator.mediaDevices.getDisplayMedia({
-      video: { displaySurface: "monitor" },
-      audio: false
-    });
+function startCoord(){
+  coordOverlayEl = document.getElementById("coordOverlay");
+  coordBadgeEl   = document.getElementById("coordBadge");
+  coordCursorEl  = document.getElementById("coordCursor");
+  coordResEl     = document.getElementById("coordRes");
 
-    const track = coordStream.getVideoTracks()[0];
-    const settings = track.getSettings ? track.getSettings() : {};
-    coordScreenW = settings.width  || window.screen.width;
-    coordScreenH = settings.height || window.screen.height;
+  coordResEl.textContent = `${window.screen.width} x ${window.screen.height}`;
+  coordOverlayEl.style.display = "block";
+  coordBadgeEl.textContent = "Click anywhere to pick X,Y";
 
-    coordOverlayEl = document.getElementById("coordOverlay");
-    coordVideoEl   = document.getElementById("coordVideo");
-    coordBadgeEl   = document.getElementById("coordBadge");
-    coordCursorEl  = document.getElementById("coordCursor");
-    coordResEl     = document.getElementById("coordRes");
+  coordMoveHandler = (e)=>{
+    const p = clientToScreen(e.clientX, e.clientY);
+    coordBadgeEl.textContent = `${p.x}, ${p.y}`;
+    coordCursorEl.style.left = e.clientX + "px";
+    coordCursorEl.style.top  = e.clientY + "px";
+    coordCursorEl.style.display = "block";
+  };
 
-    coordResEl.textContent = `${coordScreenW} x ${coordScreenH}`;
-    coordVideoEl.srcObject = coordStream;
-    coordOverlayEl.style.display = "block";
-
-    coordMoveHandler = (e)=>{
-      const p = videoToScreen(e.clientX, e.clientY);
-      coordBadgeEl.textContent = `${p.x}, ${p.y}`;
-      coordCursorEl.style.left = e.clientX + "px";
-      coordCursorEl.style.top  = e.clientY + "px";
-      coordCursorEl.style.display = "block";
-    };
-
-    coordKeyHandler = (e)=>{
-      if(e.key === "Escape"){
-        stopCoord();
-        toggleCoordButton();
-        e.preventDefault();
-        return;
+  coordClickHandler = (e)=>{
+    e.preventDefault();
+    const p = clientToScreen(e.clientX, e.clientY);
+    lastCoords = p;
+    coordBadgeEl.textContent = `PICKED: ${p.x}, ${p.y}`;
+    coordBadgeEl.style.background = "rgba(46,125,50,.95)";
+    setTimeout(()=>{
+      if(coordBadgeEl){
+        coordBadgeEl.style.background = "rgba(0,0,0,.75)";
       }
-      if((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c"){
-        const txt = coordBadgeEl.textContent.replace(/,\s*/," ");
+    }, 700);
+  };
+
+  coordKeyHandler = (e)=>{
+    if(e.key === "Escape"){
+      stopCoord();
+      toggleCoordButton();
+      e.preventDefault();
+      return;
+    }
+    if((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c"){
+      if(lastCoords){
+        const txt = `${lastCoords.x} ${lastCoords.y}`;
         navigator.clipboard?.writeText(txt).catch(()=>{});
         const prev = coordBadgeEl.textContent;
         coordBadgeEl.style.background = "rgba(46,125,50,.95)";
         coordBadgeEl.textContent = "COPIED: " + txt;
         setTimeout(()=>{
-          coordBadgeEl.style.background = "rgba(10,37,64,.92)";
+          coordBadgeEl.style.background = "rgba(0,0,0,.75)";
           coordBadgeEl.textContent = prev;
         }, 500);
-        e.preventDefault();
       }
-    };
+      e.preventDefault();
+    }
+  };
 
-    coordOverlayEl.addEventListener("mousemove", coordMoveHandler);
-    window.addEventListener("keydown", coordKeyHandler, true);
+  coordOverlayEl.addEventListener("mousemove", coordMoveHandler);
+  coordOverlayEl.addEventListener("click", coordClickHandler);
+  window.addEventListener("keydown", coordKeyHandler, true);
 
-    // If user stops sharing via browser UI, clean up.
-    track.addEventListener("ended", ()=>{
-      stopCoord();
-      toggleCoordButton();
-    });
-
-    coordOn = true;
-  } catch(err){
-    console.warn("Screen capture cancelled/failed:", err);
-    coordOn = false;
-    toast("Screen capture was cancelled. Pick 'Entire screen' in the share dialog.");
-  }
+  coordOn = true;
 }
 
-/* Map a point on the <video> element to real screen pixels.
-   Because the user shared the whole monitor, video coords == screen coords,
-   scaled to the element's rendered size (object-fit: contain → letterbox). */
-function videoToScreen(clientX, clientY){
-  const r = coordVideoEl.getBoundingClientRect();
-  const vw = coordVideoEl.videoWidth  || coordScreenW;
-  const vh = coordVideoEl.videoHeight || coordScreenH;
-  const scale = Math.min(r.width / vw, r.height / vh);
-  const drawW = vw * scale;
-  const drawH = vh * scale;
-  const offX  = r.left + (r.width  - drawW) / 2;
-  const offY  = r.top  + (r.height - drawH) / 2;
-  let sx = (clientX - offX) / scale;
-  let sy = (clientY - offY) / scale;
-  sx = Math.max(0, Math.min(coordScreenW, Math.round(sx)));
-  sy = Math.max(0, Math.min(coordScreenH, Math.round(sy)));
-  return { x: sx, y: sy };
+/* Map a click point inside the viewport to screen pixels.
+   window.screenX/screenY is the browser window's top-left on the monitor.
+   We add clientX/Y (viewport-relative) so the result is monitor-relative. */
+function clientToScreen(clientX, clientY){
+  const sx = Math.round((window.screenX ?? window.screenLeft ?? 0) + clientX);
+  const sy = Math.round((window.screenY ?? window.screenTop ?? 0) + clientY);
+  const maxX = window.screen.width  - 1;
+  const maxY = window.screen.height - 1;
+  return {
+    x: Math.max(0, Math.min(maxX, sx)),
+    y: Math.max(0, Math.min(maxY, sy))
+  };
 }
 
 function stopCoord(){
@@ -558,13 +535,12 @@ function stopCoord(){
     coordOverlayEl.removeEventListener("mousemove", coordMoveHandler);
     coordMoveHandler = null;
   }
-  if(coordStream){
-    coordStream.getTracks().forEach(t=>{ try{ t.stop(); }catch{} });
-    coordStream = null;
+  if(coordOverlayEl && coordClickHandler){
+    coordOverlayEl.removeEventListener("click", coordClickHandler);
+    coordClickHandler = null;
   }
   if(coordCursorEl) coordCursorEl.style.display = "none";
   if(coordOverlayEl) coordOverlayEl.style.display = "none";
-  if(coordVideoEl) coordVideoEl.srcObject = null;
 }
 
 /* ============================ KEYBOARD MODAL ============================ */
